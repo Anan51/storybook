@@ -1,3 +1,10 @@
+## 11.2.0-alpha.2
+
+- Addon-docs: Keep test builds from crashing when docs config is missing - [#36274](https://github.com/storybookjs/storybook/pull/36274), thanks @ghengeveld!
+- CLI: Resolve installed TypeScript version from configDir for docgen automigrations - [#38405](https://github.com/storybookjs/storybook/pull/38405), thanks @madhav669!
+- Core: Add sourceUrl and expanded to the enabled refs type - [#36145](https://github.com/storybookjs/storybook/pull/36145), thanks @theRizwan!
+- Docs: Split complex type summaries at outer union separators - [#36670](https://github.com/storybookjs/storybook/pull/36670), thanks @smit153!
+
 ## 11.2.0-alpha.1
 
 - Addon: Prevent Pseudo-State Prefix Matches - [#38364](https://github.com/storybookjs/storybook/pull/38364), thanks @TataGabriel!
