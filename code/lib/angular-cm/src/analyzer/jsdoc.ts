@@ -32,19 +32,17 @@ const cleanCommentText = (raw: string): string => {
   return cleaned.join('\n');
 };
 
-const rawJsDocBody = (ts: DocgenTypeScript, sourceText: string, jsDoc: tsModule.JSDoc): string =>
-  sourceText
-    .slice(ts.getJSDocStart(jsDoc), jsDoc.end)
+const rawJsDocComment = (
+  ts: DocgenTypeScript,
+  sourceText: string,
+  jsDoc: tsModule.JSDoc
+): string => {
+  const end = jsDoc.tags?.length ? jsDoc.tags[0].pos : jsDoc.end;
+  return sourceText
+    .slice(ts.getJSDocStart(jsDoc), end)
     .replace(/^\/\*\*/, '')
     .replace(/\*\/$/, '');
-
-// Tag lines are not prose. Continuation lines after `@deprecated` still are, which is how a
-// description written under that tag stays visible.
-const proseFromJsDoc = (cleaned: string): string =>
-  cleaned
-    .split('\n')
-    .filter((line) => !/^@\S+/.test(line.trim()))
-    .join('\n');
+};
 
 const rawTagComment = (
   ts: DocgenTypeScript,
@@ -63,6 +61,33 @@ const rawTagComment = (
     : cleanCommentText(sourceText.slice(start, tag.end)).trimEnd();
 };
 
+// TypeScript folds continuation lines into the `@deprecated` comment. A same-line reason stays on
+// the tag; any following lines are the member description. A bare tag or a single-line reason is
+// the description itself.
+const deprecatedFallbackDescription = (
+  ts: DocgenTypeScript,
+  sourceText: string,
+  node: tsModule.Node
+): string | undefined => {
+  const tag = ts.getJSDocTags(node).find((candidate) => candidate.tagName.text === 'deprecated');
+  if (!tag) {
+    return undefined;
+  }
+  const comment = rawTagComment(ts, sourceText, tag)?.trim();
+  if (!comment) {
+    return undefined;
+  }
+  const firstLine = sourceText.slice(tag.pos, tag.end).split('\n')[0] ?? '';
+  const sameLineReason = firstLine.replace(/^@deprecated\b/, '').trim();
+  if (sameLineReason && comment.includes('\n')) {
+    const continuation = comment.slice(comment.indexOf('\n') + 1).trim();
+    if (continuation) {
+      return continuation;
+    }
+  }
+  return comment;
+};
+
 // `description` and `rawdescription` both carry the same plain text; nothing downstream parses it
 // as HTML, unlike the Markdown-rendered comments Compodoc produced.
 export function getJsDocDescription(
@@ -75,9 +100,9 @@ export function getJsDocDescription(
     .filter((doc): doc is tsModule.JSDoc => ts.isJSDoc(doc))
     .at(-1);
   let text =
-    jsDoc === undefined
+    jsDoc?.comment === undefined
       ? undefined
-      : proseFromJsDoc(cleanCommentText(rawJsDocBody(ts, sourceText, jsDoc)));
+      : cleanCommentText(rawJsDocComment(ts, sourceText, jsDoc));
   // `/*****`-style openers leak pure-asterisk lines into the comment text.
   text = text?.replace(/^(?:[ \t]*\*+[ \t]*\n)+/, '').replace(/^[ \t]*\*+[ \t]*$/, '');
   // An explicit `@description` tag wins: the text before it is usually a `property foo` header,
@@ -88,11 +113,9 @@ export function getJsDocDescription(
   if (descriptionTag) {
     text = cleanCommentText(sourceText.slice(descriptionTag.tagName.end, descriptionTag.end));
   }
-  let trimmed = text?.trim();
+  let trimmed = text?.replace(/\s+$/, '');
   if (!trimmed) {
-    // A comment whose only text is `@deprecated <reason>` still describes the member.
-    const deprecated = ts.getJSDocTags(node).find((tag) => tag.tagName.text === 'deprecated');
-    trimmed = deprecated === undefined ? undefined : rawTagComment(ts, sourceText, deprecated);
+    trimmed = deprecatedFallbackDescription(ts, sourceText, node);
   }
   if (!trimmed) {
     return {};

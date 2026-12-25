@@ -2040,4 +2040,54 @@ describe('@deprecated JSDoc descriptions reach the props table', () => {
     expect(arg?.description).toBe('deprecated property');
     expect(arg?.table?.jsDocTags).toEqual({ deprecated: 'deprecated property' });
   });
+
+  it('uses the prose after a bare @deprecated tag as the description', () => {
+    const arg = inputArg(`
+        /**
+         * @deprecated
+         * Is this the principal call to action on the page?
+         */
+    `);
+
+    expect(arg?.description).toBe('Is this the principal call to action on the page?');
+    expect(arg?.table?.jsDocTags).toEqual({
+      deprecated: 'Is this the principal call to action on the page?',
+    });
+  });
+
+  it('keeps a leading description when a multi-line @example follows', () => {
+    const arg = inputArg(`
+        /**
+         * Main description
+         * @example
+         * <my-button [primary]="true"></my-button>
+         */
+    `);
+
+    expect(arg?.description).toBe('Main description');
+  });
+
+  it('keeps a leading description when a multi-line @param follows', () => {
+    const component = componentIn(`
+      import { Component } from '@angular/core';
+
+      @Component({ selector: 'sb-deprecated-jsdoc', template: '' })
+      export class DeprecatedJsdocComponent {
+        /**
+         * Formats the label.
+         * @param value
+         * The raw label text.
+         */
+        format(value: string): string {
+          return value;
+        }
+      }
+    `);
+    const arg = extractArgTypesFromData(component, {
+      metadataJson: undefined,
+      ...ANALYZER_EXTRACT_OPTIONS,
+    }).format as { description?: string } | undefined;
+
+    expect(arg?.description).toBe('Formats the label.');
+  });
 });
