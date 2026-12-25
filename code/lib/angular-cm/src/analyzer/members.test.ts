@@ -1974,3 +1974,120 @@ describe('what `propsTable` does with the recorded visibility', () => {
     expect(inputs).not.toContain('draftChange');
   });
 });
+
+describe('@deprecated JSDoc descriptions reach the props table', () => {
+  const inputArg = (jsDoc: string) => {
+    const component = componentIn(`
+      import { Component, Input } from '@angular/core';
+
+      @Component({ selector: 'sb-deprecated-jsdoc', template: '' })
+      export class DeprecatedJsdocComponent {
+        ${jsDoc}
+        @Input()
+        primary = false;
+      }
+    `);
+    return extractArgTypesFromData(component, {
+      metadataJson: undefined,
+      ...ANALYZER_EXTRACT_OPTIONS,
+    }).primary as { description?: string; table?: { jsDocTags?: unknown } } | undefined;
+  };
+
+  it('keeps a standard description when the comment has no @deprecated tag', () => {
+    const arg = inputArg(`
+        /**
+         * Is this the principal call to action on the page?
+         */
+    `);
+
+    expect(arg?.description).toBe('Is this the principal call to action on the page?');
+    expect(arg?.table).not.toHaveProperty('jsDocTags');
+  });
+
+  it('keeps the description when it is written above @deprecated', () => {
+    const arg = inputArg(`
+        /**
+         * Is this the principal call to action on the page?
+         * @deprecated qwe
+         */
+    `);
+
+    expect(arg?.description).toBe('Is this the principal call to action on the page?');
+    expect(arg?.table?.jsDocTags).toEqual({ deprecated: 'qwe' });
+  });
+
+  it('keeps the description when @deprecated is written above it', () => {
+    const arg = inputArg(`
+        /**
+         * @deprecated qwe
+         * Is this the principal call to action on the page?
+         */
+    `);
+
+    expect(arg?.description).toBe('Is this the principal call to action on the page?');
+    expect(arg?.table?.jsDocTags).toEqual({
+      deprecated: 'qwe\nIs this the principal call to action on the page?',
+    });
+  });
+
+  it('uses the @deprecated comment as the description when it is the only text', () => {
+    const arg = inputArg(`
+        /**
+         * @deprecated deprecated property
+         */
+    `);
+
+    expect(arg?.description).toBe('deprecated property');
+    expect(arg?.table?.jsDocTags).toEqual({ deprecated: 'deprecated property' });
+  });
+
+  it('uses the prose after a bare @deprecated tag as the description', () => {
+    const arg = inputArg(`
+        /**
+         * @deprecated
+         * Is this the principal call to action on the page?
+         */
+    `);
+
+    expect(arg?.description).toBe('Is this the principal call to action on the page?');
+    expect(arg?.table?.jsDocTags).toEqual({
+      deprecated: 'Is this the principal call to action on the page?',
+    });
+  });
+
+  it('keeps a leading description when a multi-line @example follows', () => {
+    const arg = inputArg(`
+        /**
+         * Main description
+         * @example
+         * <my-button [primary]="true"></my-button>
+         */
+    `);
+
+    expect(arg?.description).toBe('Main description');
+  });
+
+  it('keeps a leading description when a multi-line @param follows', () => {
+    const component = componentIn(`
+      import { Component } from '@angular/core';
+
+      @Component({ selector: 'sb-deprecated-jsdoc', template: '' })
+      export class DeprecatedJsdocComponent {
+        /**
+         * Formats the label.
+         * @param value
+         * The raw label text.
+         */
+        format(value: string): string {
+          return value;
+        }
+      }
+    `);
+    const arg = extractArgTypesFromData(component, {
+      metadataJson: undefined,
+      ...ANALYZER_EXTRACT_OPTIONS,
+    }).format as { description?: string } | undefined;
+
+    expect(arg?.description).toBe('Formats the label.');
+  });
+});

@@ -61,6 +61,33 @@ const rawTagComment = (
     : cleanCommentText(sourceText.slice(start, tag.end)).trimEnd();
 };
 
+// TypeScript folds continuation lines into the `@deprecated` comment. A same-line reason stays on
+// the tag; any following lines are the member description. A bare tag or a single-line reason is
+// the description itself.
+const deprecatedFallbackDescription = (
+  ts: DocgenTypeScript,
+  sourceText: string,
+  node: tsModule.Node
+): string | undefined => {
+  const tag = ts.getJSDocTags(node).find((candidate) => candidate.tagName.text === 'deprecated');
+  if (!tag) {
+    return undefined;
+  }
+  const comment = rawTagComment(ts, sourceText, tag)?.trim();
+  if (!comment) {
+    return undefined;
+  }
+  const firstLine = sourceText.slice(tag.pos, tag.end).split('\n')[0] ?? '';
+  const sameLineReason = firstLine.replace(/^@deprecated\b/, '').trim();
+  if (sameLineReason && comment.includes('\n')) {
+    const continuation = comment.slice(comment.indexOf('\n') + 1).trim();
+    if (continuation) {
+      return continuation;
+    }
+  }
+  return comment;
+};
+
 // `description` and `rawdescription` both carry the same plain text; nothing downstream parses it
 // as HTML, unlike the Markdown-rendered comments Compodoc produced.
 export function getJsDocDescription(
@@ -86,7 +113,10 @@ export function getJsDocDescription(
   if (descriptionTag) {
     text = cleanCommentText(sourceText.slice(descriptionTag.tagName.end, descriptionTag.end));
   }
-  const trimmed = text?.replace(/\s+$/, '');
+  let trimmed = text?.replace(/\s+$/, '');
+  if (!trimmed) {
+    trimmed = deprecatedFallbackDescription(ts, sourceText, node);
+  }
   if (!trimmed) {
     return {};
   }
