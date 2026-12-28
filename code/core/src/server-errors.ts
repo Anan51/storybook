@@ -795,6 +795,17 @@ export class InvalidBasePathError extends StorybookError {
   }
 }
 
+export class PreviewTagsError extends StorybookError {
+  constructor(public data: { filePath: string; expression: string; reason: string }) {
+    super({
+      name: 'PreviewTagsError',
+      category: Category.CORE_COMMON,
+      code: 39,
+      message: `Storybook could not read preview tags from ${data.filePath}: ${data.reason} (${data.expression}). Tags must be a static array of strings, for example tags: ['autodocs'].`,
+    });
+  }
+}
+
 export class WebpackMissingStatsError extends StorybookError {
   constructor() {
     super({

@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 
+import { PreviewTagsError } from 'storybook/internal/server-errors';
+
 import { type ConfigFile, loadConfig } from '../../csf-tools/ConfigFile.ts';
-import { textOf } from '../../csf-tools/estree/ast.ts';
+import { type Node, textOf, unwrapExpression } from '../../csf-tools/estree/ast.ts';
 import { UNRESOLVED, readValue } from '../../csf-tools/estree/values.ts';
 import { findVarInitialization } from '../../csf-tools/findVarInitialization.ts';
 import { parseReferenceModule } from '../../csf-tools/story-shape/reference-context.ts';
 import { storybookConfigExtensions } from '../../shared/constants/extensions.ts';
-import { StorybookError } from '../../storybook-error.ts';
 import { type ExportReader, followExport } from './follow-export.ts';
 import { createModuleResolver } from './module-resolver.ts';
 
@@ -14,17 +15,6 @@ type TagsRead =
   | { kind: 'missing' }
   | { kind: 'value'; tags: string[] }
   | { kind: 'unreadable'; filePath: string; expression: string };
-
-export class PreviewTagsError extends StorybookError {
-  constructor(public data: { filePath: string; expression: string; reason: string }) {
-    super({
-      name: 'PreviewTagsError',
-      category: 'CORE-COMMON',
-      code: 39,
-      message: `Storybook could not read preview tags from ${data.filePath}: ${data.reason} (${data.expression}). Tags must be a static array of strings, for example tags: ['autodocs'].`,
-    });
-  }
-}
 
 const previewResolver = createModuleResolver({
   extensions: [...storybookConfigExtensions],
@@ -80,88 +70,109 @@ const createReader = (sources: Map<string, string>): ExportReader => ({
   },
 });
 
-const defaultTagsOf = (
-  reader: ExportReader,
-  sources: Map<string, string>,
-  filePath: string,
-  seen: Set<string>
-): TagsRead => {
-  const key = `${filePath}#default`;
-  if (seen.has(key)) {
-    return { kind: 'missing' };
+const sourceOf = (sources: Map<string, string>, filePath: string) => {
+  const cached = sources.get(filePath);
+  if (cached !== undefined) {
+    return cached;
   }
-  seen.add(key);
+  const code = readFileSync(filePath, 'utf8');
+  sources.set(filePath, code);
+  return code;
+};
 
-  const origin = followExport(reader, filePath, 'default');
-  if (!origin || origin.kind === 'namespace') {
-    return { kind: 'unreadable', filePath, expression: 'default' };
+const configObjectOf = (node: Node | null | undefined) => {
+  let value = unwrapExpression(node ?? undefined);
+  const seen = new Set<Node>();
+  while (value?.type === 'CallExpression' && !seen.has(value)) {
+    seen.add(value);
+    const argument = unwrapExpression(value.arguments[0]);
+    if (argument?.type === 'ObjectExpression') {
+      return argument;
+    }
+    if (value.callee.type === 'MemberExpression' && value.callee.object.type === 'CallExpression') {
+      value = value.callee.object;
+    } else {
+      break;
+    }
   }
-  if (origin.kind === 'missing') {
-    return { kind: 'missing' };
-  }
-  if (origin.filePath !== filePath) {
-    return defaultTagsOf(reader, sources, origin.filePath, seen);
-  }
+  return value?.type === 'ObjectExpression' ? value : undefined;
+};
 
-  const code = sources.get(filePath);
-  if (code === undefined) {
-    return { kind: 'unreadable', filePath, expression: 'default' };
-  }
-
-  const config = loadConfig(code, filePath).parse();
-  if (!config.node) {
-    return config.hasDefaultExport
-      ? { kind: 'unreadable', filePath, expression: 'default' }
-      : { kind: 'missing' };
-  }
-
-  const tagsField = config.node.properties.find(
+const tagsFieldOf = (object: NonNullable<ReturnType<typeof configObjectOf>>) =>
+  object.properties.find(
     (property) =>
       property.type === 'Property' &&
+      !property.computed &&
       ((property.key.type === 'Identifier' && property.key.name === 'tags') ||
         (property.key.type === 'Literal' && property.key.value === 'tags'))
   );
-  if (!tagsField || tagsField.type !== 'Property') {
-    return { kind: 'missing' };
-  }
 
-  return { kind: 'value', tags: evaluateTags(filePath, config, tagsField.value) };
+const defaultObjectOf = (config: ConfigFile, localName: string) => {
+  if (localName !== 'default') {
+    return configObjectOf(findVarInitialization(localName, config.program));
+  }
+  const declaration = config.program.body.find(
+    (statement) => statement.type === 'ExportDefaultDeclaration'
+  );
+  return declaration?.type === 'ExportDefaultDeclaration'
+    ? configObjectOf(declaration.declaration)
+    : undefined;
 };
 
-const namedTagsOf = (
-  reader: ExportReader,
-  sources: Map<string, string>,
-  filePath: string,
-  seen: Set<string>
-): TagsRead => {
-  const key = `${filePath}#tags`;
-  if (seen.has(key)) {
-    return { kind: 'missing' };
-  }
-  seen.add(key);
-
-  const origin = followExport(reader, filePath, 'tags');
+const defaultTagsOf = (reader: ExportReader, sources: Map<string, string>, filePath: string) => {
+  const origin = followExport(reader, filePath, 'default');
   if (!origin || origin.kind === 'namespace') {
-    return { kind: 'unreadable', filePath, expression: 'tags' };
+    return { kind: 'unreadable', filePath, expression: 'default' } satisfies TagsRead;
   }
   if (origin.kind === 'missing') {
-    return { kind: 'missing' };
-  }
-  if (origin.filePath !== filePath) {
-    return namedTagsOf(reader, sources, origin.filePath, seen);
+    return { kind: 'missing' } satisfies TagsRead;
   }
 
-  const code = sources.get(filePath);
-  if (code === undefined) {
-    return { kind: 'unreadable', filePath, expression: origin.localName };
+  const code = sourceOf(sources, origin.filePath);
+  const config = loadConfig(code, origin.filePath).parse();
+  const object = defaultObjectOf(config, origin.localName);
+  if (!object) {
+    return {
+      kind: 'unreadable',
+      filePath: origin.filePath,
+      expression: origin.localName,
+    } satisfies TagsRead;
   }
 
-  const config = loadConfig(code, filePath).parse();
+  const tagsField = tagsFieldOf(object);
+  if (!tagsField || tagsField.type !== 'Property') {
+    return { kind: 'missing' } satisfies TagsRead;
+  }
+
+  return {
+    kind: 'value',
+    tags: evaluateTags(origin.filePath, config, tagsField.value),
+  } satisfies TagsRead;
+};
+
+const namedTagsOf = (reader: ExportReader, sources: Map<string, string>, filePath: string) => {
+  const origin = followExport(reader, filePath, 'tags');
+  if (!origin || origin.kind === 'namespace') {
+    return { kind: 'unreadable', filePath, expression: 'tags' } satisfies TagsRead;
+  }
+  if (origin.kind === 'missing') {
+    return { kind: 'missing' } satisfies TagsRead;
+  }
+
+  const code = sourceOf(sources, origin.filePath);
+  const config = loadConfig(code, origin.filePath).parse();
   const initializer = findVarInitialization(origin.localName, config.program);
   if (!initializer) {
-    return { kind: 'unreadable', filePath, expression: origin.localName };
+    return {
+      kind: 'unreadable',
+      filePath: origin.filePath,
+      expression: origin.localName,
+    } satisfies TagsRead;
   }
-  return { kind: 'value', tags: evaluateTags(filePath, config, initializer) };
+  return {
+    kind: 'value',
+    tags: evaluateTags(origin.filePath, config, initializer),
+  } satisfies TagsRead;
 };
 
 const resolveTags = (result: TagsRead) => {
@@ -187,12 +198,12 @@ export const readPreviewTags = ({ path, code }: { path: string; code: string }):
   const sources = new Map<string, string>([[path, code]]);
   const reader = createReader(sources);
 
-  const defaultTags = defaultTagsOf(reader, sources, path, new Set());
+  const defaultTags = defaultTagsOf(reader, sources, path);
   if (defaultTags.kind === 'value') {
     return defaultTags.tags;
   }
 
-  const namedTags = namedTagsOf(reader, sources, path, new Set());
+  const namedTags = namedTagsOf(reader, sources, path);
   if (defaultTags.kind === 'unreadable') {
     if (namedTags.kind !== 'missing') {
       fail(

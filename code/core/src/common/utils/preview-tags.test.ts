@@ -33,7 +33,7 @@ describe('readPreviewTags', () => {
     expect(readPreviewTags({ path: 'preview.ts', code })).toEqual(expected);
   });
 
-  it('reads named tags beside a re-exported preview', () => {
+  it('reads named tags beside a re-exported definePreview({}) preview', () => {
     expect(readFixture('named-reexport')).toEqual(['autodocs', 'critical']);
   });
 
@@ -41,8 +41,33 @@ describe('readPreviewTags', () => {
     expect(readFixture('default-reexport')).toEqual(['autodocs', 'from-default']);
   });
 
+  it('reads tags from a re-exported definePreview default', () => {
+    expect(readFixture('define-preview-default-tags')).toEqual(['from-default']);
+  });
+
+  it('lets re-exported definePreview default tags win over a named tags export', () => {
+    expect(readFixture('define-preview-default-and-named')).toEqual(['from-default']);
+  });
+
+  it('reads tags from an aliased default re-export', () => {
+    expect(readFixture('aliased-default')).toEqual(['critical']);
+  });
+
+  it('reads tags from an aliased named re-export', () => {
+    expect(readFixture('aliased-tags')).toEqual(['critical']);
+  });
+
   it('reads tags from preview.cts', () => {
     expect(readFixture('preview-cts', 'preview.cts')).toEqual(['autodocs', 'critical']);
+  });
+
+  it('ignores a computed property whose key is the identifier tags', () => {
+    expect(
+      readPreviewTags({
+        path: 'preview.ts',
+        code: "const tags = 'not-tags'; export default { [tags]: 'foo' };",
+      })
+    ).toEqual([]);
   });
 
   it.each([
