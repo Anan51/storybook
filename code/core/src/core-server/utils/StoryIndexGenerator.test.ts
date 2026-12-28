@@ -76,6 +76,9 @@ describe('StoryIndexGenerator', () => {
     'const base = ["autodocs"]; export default { tags: [...base] };',
     'const tags = ["autodocs"]; export default { tags, parameters: { tags } };',
     'export const parameters = {}; export const Preview = { parameters }; export const tags = ["autodocs"];',
+    'export const tags = ["autodocs"];',
+    'export default { parameters: {} }; export const tags = ["autodocs"];',
+    'export default definePreview({}); export const tags = ["autodocs"];',
   ])('reads project tags statically from %s', (source) => {
     const generator = new StoryIndexGenerator([], options);
     expect(generator.getProjectTags({ path: 'preview.ts', code: source })).toEqual([
@@ -87,18 +90,50 @@ describe('StoryIndexGenerator', () => {
     expect(once.warn).not.toHaveBeenCalled();
   });
 
-  it.each([
-    'export default { tags: getTags() };',
-    'export default { tags: [1] };',
-    'export default { tags: "autodocs" };',
-  ])('warns and retains default tags for %s', (source) => {
+  it('lets default-export tags win over a named tags export', () => {
     const generator = new StoryIndexGenerator([], options);
-    expect(generator.getProjectTags({ path: 'preview.ts', code: source })).toEqual([
+    expect(
+      generator.getProjectTags({
+        path: 'preview.ts',
+        code: 'export default { tags: ["from-default"] }; export const tags = ["from-named"];',
+      })
+    ).toEqual([Tag.DEV, Tag.TEST, Tag.MANIFEST, 'from-default']);
+  });
+
+  it('keeps a preview tags negation such as !test', () => {
+    const generator = new StoryIndexGenerator([], options);
+    expect(
+      generator.getProjectTags({
+        path: 'preview.ts',
+        code: 'export default { tags: ["autodocs", "!test"] };',
+      })
+    ).toEqual([Tag.DEV, Tag.TEST, Tag.MANIFEST, 'autodocs', '!test']);
+  });
+
+  it('uses default project tags when the preview omits tags', () => {
+    const generator = new StoryIndexGenerator([], options);
+    expect(generator.getProjectTags({ path: 'preview.ts', code: 'export default {};' })).toEqual([
       Tag.DEV,
       Tag.TEST,
       Tag.MANIFEST,
     ]);
-    expect(once.warn).toHaveBeenCalledWith(expect.stringContaining('Unable to parse tags'));
+    expect(generator.getProjectTags()).toEqual([Tag.DEV, Tag.TEST, Tag.MANIFEST]);
+  });
+
+  it.each([
+    ['export default { tags: getTags() };', 'getTags()'],
+    ['export default { tags: [1] };', '[1]'],
+    ['export default { tags: "autodocs" };', '"autodocs"'],
+    ['export const tags = getTags();', 'getTags()'],
+  ])('fails indexing when preview tags cannot be resolved from %s', (source, expression) => {
+    const generator = new StoryIndexGenerator([], options);
+    expect(() => generator.getProjectTags({ path: 'preview.ts', code: source })).toThrow(
+      expect.objectContaining({
+        message: expect.stringMatching(
+          new RegExp(`preview\\.ts[\\s\\S]*${expression.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+        ),
+      })
+    );
   });
 
   it.each([
