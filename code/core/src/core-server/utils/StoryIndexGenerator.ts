@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +9,6 @@ import {
   normalizeStoryPath,
 } from 'storybook/internal/common';
 import { combineTags, storyNameFromExport, toId } from 'storybook/internal/csf/csf-utils';
-import { loadConfig } from 'storybook/internal/csf-tools';
 import { logger, once } from 'storybook/internal/node-logger';
 import { isExampleStoryId } from 'storybook/internal/telemetry';
 import type {
@@ -35,7 +33,12 @@ import invariant from 'tiny-invariant';
 import { dedent } from 'ts-dedent';
 import * as TsconfigPaths from 'tsconfig-paths';
 
-import { resolveImport, supportedExtensions } from '../../common/index.ts';
+import {
+  getInterpretedFile,
+  readPreviewTags,
+  resolveImport,
+  supportedExtensions,
+} from '../../common/index.ts';
 import { anchorBlockIdFromId } from '../../docs-tools/shared.ts';
 import { userOrAutoTitleFromSpecifier } from '../../shared/story-index/autoTitle.ts';
 import { combineStorySorts, sortStoriesV7 } from '../../shared/story-index/sortStories.ts';
@@ -893,9 +896,7 @@ export class StoryIndexGenerator {
   }
 
   async getPreviewFile(): Promise<{ path: string; code: string } | undefined> {
-    const previewFile = ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts']
-      .map((ext) => join(this.options.configDir, `preview.${ext}`))
-      .find((fname) => existsSync(fname));
+    const previewFile = getInterpretedFile(join(this.options.configDir, 'preview'));
 
     return previewFile
       ? { path: previewFile, code: (await readFile(previewFile, { encoding: 'utf8' })).toString() }
@@ -903,36 +904,8 @@ export class StoryIndexGenerator {
   }
 
   getProjectTags(preview?: { path: string; code: string }) {
-    let projectTags = [] as Tag[];
     const defaultTags = [Tag.DEV, Tag.TEST, Tag.MANIFEST];
-    if (preview) {
-      try {
-        const projectAnnotations = loadConfig(preview.code, preview.path).parse();
-        const tags =
-          projectAnnotations.inspect(['tags']).kind === 'value'
-            ? projectAnnotations.getValue(['tags'])
-            : [];
-        invariant(
-          Array.isArray(tags) && tags.every((tag) => typeof tag === 'string'),
-          'Preview tags must be a static array of strings'
-        );
-        projectTags = tags;
-      } catch {
-        once.warn(dedent`
-          Unable to parse tags from project configuration. If defined, tags should be specified inline, e.g.
-
-          export default {
-            tags: ['foo'],
-          }
-
-          ---
-
-          Received:
-
-          ${preview.code}
-        `);
-      }
-    }
+    const projectTags = preview ? readPreviewTags(preview) : [];
     return [...defaultTags, ...projectTags];
   }
 

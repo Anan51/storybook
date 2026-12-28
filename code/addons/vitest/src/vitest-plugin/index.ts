@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import type { Plugin } from 'vitest/config';
@@ -12,6 +13,7 @@ import {
   getInterpretedFile,
   normalizeStories,
   optionalEnvToBoolean,
+  readPreviewTags,
   resolvePathInStorybookCache,
   validateConfigurationFiles,
   versions,
@@ -24,7 +26,7 @@ import {
   mapStaticDir,
   observeProject,
 } from 'storybook/internal/core-server';
-import { componentTransform, readConfig, vitestTransform } from 'storybook/internal/csf-tools';
+import { componentTransform, vitestTransform } from 'storybook/internal/csf-tools';
 import { MainFileMissingError } from 'storybook/internal/server-errors';
 import {
   detectAgent,
@@ -68,19 +70,14 @@ const defaultOptions = {
   initialGlobals: {},
 } satisfies UserOptions;
 
-const extractTagsFromPreview = async (configDir: string) => {
+export const extractTagsFromPreview = async (configDir: string) => {
   const previewConfigPath = getInterpretedFile(join(resolve(configDir), 'preview'));
 
   if (!previewConfigPath) {
     return [];
   }
-  const previewConfig = await readConfig(previewConfigPath);
-  const tags =
-    previewConfig.inspect(['tags']).kind === 'value' ? previewConfig.getValue(['tags']) : [];
-  if (!Array.isArray(tags) || !tags.every((tag) => typeof tag === 'string')) {
-    throw new HandledError('Preview tags must be a static array of strings');
-  }
-  return tags;
+  const previewConfig = await readFile(previewConfigPath, { encoding: 'utf8' });
+  return readPreviewTags({ path: previewConfigPath, code: previewConfig.toString() });
 };
 
 const getStoryGlobsAndFiles = async (
